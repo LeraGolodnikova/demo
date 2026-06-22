@@ -1,0 +1,60 @@
+CREATE OR REPLACE FUNCTION get_order_stats(
+	date_from DATE,
+	date_to DATE
+)
+RETURNS TABLE (
+	customer_name TEXT,
+	total_orders BIGINT,
+	total_products NUMERIC(10,2),
+	total_sum NUMERIC(12,2)
+)
+AS $$
+BEGIN
+	RETURN QUERY
+	SELECT
+		c.name AS customer_name,
+		COUNT(DISTINCT o.id) AS total_orders,
+		COALESCE(SUM(oi.quantity), 0) AS total_products,
+		COALESCE(SUM(o.total_sum),0) AS total_sum
+	FROM counterparties c
+	LEFT JOIN orders o ON o.customer_id = c.id
+		AND o.order_date BETWEEN date_from AND date_to
+	LEFT JOIN order_items oi ON oi.order_id = o.id
+	GROUP BY c.id, c.name
+	ORDER BY total_sum DESC;
+END;
+$$ LANGUAGE plpgsql;
+	
+
+
+CREATE OR REPLACE FUNCTION calculate_order_total()
+RETURNS TRIGGER
+AS $$
+BEGIN
+	UPDATE orders 
+	SET total_sum = (
+		SELECT COALESCE(SUM(quantity*price),0)
+		FROM order_items
+		WHERE order_id = COALESCE(NEW.order_id, OLD.order_id)
+	)
+	WHERE id = COALESCE(NEW.order_id, OLD.order_id);
+
+	RETURN COALESCE(NEW,OLD);
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER calculate_order_total_trigger
+AFTER INSERT OR UPDATE OR DELETE ON order_items
+FOR EACH ROW
+EXECUTE FUNCTION calculate_order_total();
+
+INSERT INTO orders (order_number, order_date, customer_id, total_sum, status) 
+VALUES ('Заказ № 999', CURRENT_DATE, '000000001', 0, 'Создан');
+
+INSERT INTO order_items (order_id, product_id, quantity, price) VALUES
+(currval('orders_id_seq'), 1, 5, 89.00),
+(currval('orders_id_seq'), 2, 3, 80.00);
+
+SELECT * FROM orders WHERE id = currval('orders_id_seq');
+
+

@@ -1,0 +1,59 @@
+-- Создание пользователя sa
+DO $$
+BEGIN
+	IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='sa') THEN
+		CREATE ROLE sa WITH LOGIN PASSWORD 'De_01' SUPERUSER;
+	END IF;
+END $$;
+
+--Создание базы DB и атблицы Users
+DROP DATABASE IF EXISTS "DB" WITH (FORCE);
+CREATE DATABASE "DB";
+
+--Подключение к новой базе данных
+\c DB
+
+DROP TABLE IF EXISTS Users CASCADE;
+CREATE TABLE Users (
+	name varchar(50) PRIMARY KEY,
+	passwd varchar(50) 
+);
+
+--Основной цикл
+DO $$
+DECLARE
+	i integer;
+	p char(5);
+	user_name text;
+	db_name text;
+BEGIN
+	FOR i IN 1..10 LOOP
+		--Формируем имена
+		user_name := 'user' || i;
+		db_name := 'DB' || i;
+
+		--Генерируем пароль
+		p:= left(md5(random()::TEXT), 5);
+
+		--Удаляем старого пользователя, если есть
+		EXECUTE format('DROP ROLE IF EXISTS %I', user_name);
+
+		--Созадём нового пользователя
+		EXECUTE format('CREATE ROLE %I WITH LOGIN PASSWORD ''%s''', user_name, p);
+
+		--Записываем в таблицу Users
+		INSERT INTO Users (name, passwd) VALUES (user_name, p);
+
+		--Настройка прав доступа
+		EXECUTE format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', db_name);
+		EXECUTE format('GRANT ALL PRIVILEGES ON DATABASE %I TO %I', db_name, user_name);
+		EXECUTE format('GRANT CREATE ON DATABASE %I TO %I', db_name, user_name);
+	END LOOP;
+END$$;
+
+--Вывод результата
+SELECT * FROM Users ORDER BY name;
+
+
+
+

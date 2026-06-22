@@ -1,0 +1,104 @@
+--Таблица контрагентов
+CREATE TABLE counterparties (
+	id VARCHAR(9) PRIMARY KEY,
+	name text NOT NULL,
+	inn VARCHAR(12) UNIQUE,
+	address TEXT NOT NULL,
+	phone VARCHAR(20),
+	is_supplier BOOLEAN DEFAULT FALSE,
+	is_buyer BOOLEAN DEFAULT FALSE
+);
+--Таблица продукции
+CREATE TABLE products (
+	id SERIAL PRIMARY KEY,
+	code VARCHAR(20) NOT NULL UNIQUE,
+	name TEXT NOT NULL,
+	unit VARCHAR(10),
+	price NUMERIC (10,2) NOT NULL CHECK (price > 0)
+);
+
+--Таблица материалы
+CREATE TABLE materials (
+	id SERIAL PRIMARY KEY,
+	code VARCHAR(20) NOT NULL UNIQUE,
+	name TEXT NOT NULL,
+	unit VARCHAR(10),
+	price NUMERIC (10,2) NOT NULL CHECK (price > 0)
+);
+
+--Таблица спецификация
+CREATE TABLE specifications (
+	id SERIAL PRIMARY KEY,
+	product_id INTEGER REFERENCES products(id),
+	name TEXT
+);
+
+--Таблица позиции спецификаций 
+CREATE TABLE specification_items (
+	id SERIAL PRIMARY KEY,
+	specifictaion_id INTEGER REFERENCES specifications(id) NOT NULL,
+	material_id INTEGER REFERENCES materials(id) NOT NULL,
+	quantity NUMERIC (10,3) CHECK (quantity > 0)
+);
+
+-- Таблица заказы
+CREATE TABLE orders (
+	id SERIAL PRIMARY KEY,
+	order_number VARCHAR(20) NOT NULL UNIQUE,
+	order_date DATE,
+	customer_id VARCHAR(9) REFERENCES counterparties(id),
+	total_sum NUMERIC (12,2),
+	status VARCHAR(20) DEFAULT 'Создан' 
+		CHECK (status IN ('Создан', 'В работе', 'Выполнен'))
+);
+
+-- Таблица позиции заказов
+CREATE TABLE order_items (
+	id SERIAL PRIMARY KEY,
+	order_id INTEGER REFERENCES orders(id),
+	product_id INTEGER REFERENCES products(id),
+	quantity NUMERIC(10,2) CHECK (quantity > 0),
+	price NUMERIC(10,2) CHECK (price > 0)
+);
+
+INSERT INTO counterparties (id, name, inn, address, phone, is_supplier, is_buyer) VALUES
+('000000001', 'ООО \"Поставка\"', '123456789', 'г. Железноводск, ул. Мира, 123', '+79884581555', TRUE, FALSE),
+('000000002', 'ООО \"Кинотеатр Квант\"', '26320045123', 'г. Железноводсу', '+79884581555', TRUE, FALSE),
+('000000003', 'ООО \"Ассоль\"', '2629011278', 'г. Калуга, ул. Пушкина, 94', '+79184572398', FALSE, TRUE);
+
+
+INSERT INTO products (code, name, unit, price) VALUES
+('НФ-00000006', 'Сметана классическая 15% 540г.', 'шт', 89.00),
+('ПР-00000001', 'Кефир 2,5% 900г.', 'шт', 80.00),
+('ПР-00000002', 'Молоко 2,5% 900г.', 'шт', 70.00);
+
+INSERT INTO materials (code, name, unit, price) VALUES
+('НФ-00000004', 'Молоко нормализованное', 'кг', 34.00),
+('НФ-00000005', 'Закваска сметанная', 'кг', 45.00),
+('НФ-00000003', 'Дрожжи', 'кг', 150.00);
+
+INSERT INTO specifications(product_id, name) VALUES
+(1, 'Основная Сметана 15%'),
+(2, 'Основной кефир 2,5%'),
+(3, 'Основное молоко 2,5%');
+
+INSERT INTO specification_items(specifictaion_id, material_id, quantity) VALUES
+(1, 1, 0.9),
+(1, 2, 0.07),
+(2, 3, 0.6);
+
+INSERT INTO orders (order_number, order_date, customer_id, total_sum, status) VALUES
+('Заказ покупателя №1', '2026-05-05', '000000001', 2500, 'Создан'),
+('Заказ покупателя №2', '2026-06-06', '000000002', 1900, 'В работе'),
+('Заказ покупателя №3', '2026-05-20', '000000003', 4600, 'Выполнен');
+
+INSERT INTO order_items (order_id, product_id, quantity, price) VALUES
+(1, 1, 6, 80.00),
+(1, 2, 8, 70.00),
+(2, 1, 10, 80.00),
+(3, 2, 6, 70.00);
+
+
+
+
+

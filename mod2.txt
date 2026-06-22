@@ -1,0 +1,36 @@
+--Модуль 2 - шифрование паролей
+--Вручную подключаемся к бд
+--Включаем расширение pgcrypto
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+--Добавляем столбец для зашифрованных паролей
+ALTER TABLE Users ADD COLUMN IF NOT EXISTS encrypted_passwd bytea;
+
+--Шифруем все пароли
+UPDATE Users 
+SET encrypted_passwd = pgp_sym_encrypt(passwd, 'secret_key');
+
+SELECT * FROM Users;
+
+--Создаём представление для просмотра расшифрованных паролей
+CREATE OR REPLACE VIEW decrypted_view AS
+SELECT
+	name,
+	pgp_sym_decrypt(encrypted_passwd, 'secret_key') AS decrypted_password
+FROM Users;
+
+SELECT * FROM decrypted_view;
+
+
+
+
+
+
+
+
+
+
+
+
+
+

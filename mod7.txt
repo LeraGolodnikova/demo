@@ -1,0 +1,357 @@
+using System;
+using System.Data;
+using System.Drawing;
+using System.Windows.Forms;
+using Npgsql;
+
+namespace ООО_Полесье_Заказы
+{
+    static class Program
+    {
+        [STAThread]
+        static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new MainForm());
+        }
+    }
+
+    public class MainForm : Form
+    {
+        // ============================================
+        // ЭЛЕМЕНТЫ УПРАВЛЕНИЯ
+        // ============================================
+        private ComboBox comboBoxCustomers;
+        private Button btnFilter;
+        private Button btnShowAll;
+        private ComboBox comboBoxSort;
+        private RadioButton radioAsc;
+        private RadioButton radioDesc;
+        private TextBox textBoxSearch;
+        private Button btnSearch;
+        private DataGridView dataGridView;
+        private Label labelOrders;
+        private Label labelSum;
+
+        // ============================================
+        // ПОДКЛЮЧЕНИЕ К БД (поменяйте пароль!)
+        // ============================================
+        string connString = "Host=localhost;Port=5432;Username=postgres;Password=123;Database=DB";
+        DataTable currentTable = new DataTable();
+
+        // ============================================
+        // КОНСТРУКТОР
+        // ============================================
+        public MainForm()
+        {
+            InitializeComponents();
+            LoadData();
+            LoadCustomers();
+        }
+
+        // ============================================
+        // СОЗДАНИЕ ИНТЕРФЕЙСА
+        // ============================================
+        private void InitializeComponents()
+        {
+            this.Text = "ООО Полесье - Заказы";
+            this.MinimumSize = new Size(850, 500);
+            this.StartPosition = FormStartPosition.CenterScreen;
+            this.Size = new Size(900, 550);
+
+            // --- Создание элементов ---
+            comboBoxCustomers = new ComboBox { Location = new Point(12, 12), Size = new Size(150, 28), DropDownStyle = ComboBoxStyle.DropDownList };
+
+            btnFilter = new Button { Text = "Фильтровать", Location = new Point(170, 12), Size = new Size(90, 28) };
+            btnFilter.Click += BtnFilter_Click;
+
+            btnShowAll = new Button { Text = "Показать все", Location = new Point(270, 12), Size = new Size(100, 28) };
+            btnShowAll.Click += BtnShowAll_Click;
+
+            comboBoxSort = new ComboBox { Location = new Point(400, 12), Size = new Size(120, 28), DropDownStyle = ComboBoxStyle.DropDownList };
+            comboBoxSort.Items.AddRange(new object[] { "Заказчик", "Город", "Дата", "Сумма" });
+            comboBoxSort.SelectedIndex = 2;
+            comboBoxSort.SelectedIndexChanged += ComboBoxSort_SelectedIndexChanged;
+
+            radioAsc = new RadioButton { Text = "▲", Location = new Point(530, 12), Size = new Size(30, 28), Checked = true };
+            radioAsc.CheckedChanged += RadioAsc_CheckedChanged;
+
+            radioDesc = new RadioButton { Text = "▼", Location = new Point(560, 12), Size = new Size(30, 28) };
+            radioDesc.CheckedChanged += RadioDesc_CheckedChanged;
+
+            textBoxSearch = new TextBox { Location = new Point(620, 12), Size = new Size(140, 27) };
+
+            btnSearch = new Button { Text = "Найти", Location = new Point(770, 12), Size = new Size(70, 28) };
+            btnSearch.Click += BtnSearch_Click;
+
+            dataGridView = new DataGridView
+            {
+                Location = new Point(12, 50),
+                Size = new Size(830, 350),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                ReadOnly = true,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect
+            };
+
+            labelOrders = new Label { Text = "Всего заказов: 0", Location = new Point(12, 420), Size = new Size(150, 25) };
+            labelSum = new Label { Text = "Общая сумма: 0,00", Location = new Point(180, 420), Size = new Size(200, 25) };
+
+            // --- Добавляем на форму ---
+            this.Controls.Add(comboBoxCustomers);
+            this.Controls.Add(btnFilter);
+            this.Controls.Add(btnShowAll);
+            this.Controls.Add(comboBoxSort);
+            this.Controls.Add(radioAsc);
+            this.Controls.Add(radioDesc);
+            this.Controls.Add(textBoxSearch);
+            this.Controls.Add(btnSearch);
+            this.Controls.Add(dataGridView);
+            this.Controls.Add(labelOrders);
+            this.Controls.Add(labelSum);
+        }
+
+        // ============================================
+        // ЗАГРУЗКА ДАННЫХ
+        // ============================================
+        void LoadData()
+        {
+            try
+            {
+                string query = @"
+                    SELECT 
+                        c.name AS Заказчик,
+                        c.address AS Город,
+                        c.phone AS Телефон,
+                        o.order_date AS Дата,
+                        o.total_sum AS Сумма
+                    FROM orders o
+                    JOIN counterparties c ON o.customer_id = c.id
+                    ORDER BY o.order_date DESC";
+
+                currentTable = ExecuteQuery(query);
+                dataGridView.DataSource = currentTable;
+                UpdateStats();
+                FormatGrid();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Ошибка загрузки: " + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        // ============================================
+        // ЗАГРУЗКА КЛИЕНТОВ
+        // ============================================
+        void LoadCustomers()
+        {
+            try
+            {
+                string query = "SELECT name FROM counterparties WHERE is_buyer = true ORDER BY name";
+                var dt = ExecuteQuery(query);
+
+                comboBoxCustomers.Items.Clear();
+                comboBoxCustomers.Items.Add("Все");
+                foreach (DataRow row in dt.Rows)
+                {
+                    comboBoxCustomers.Items.Add(row["name"].ToString());
+                }
+                comboBoxCustomers.SelectedIndex = 0;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Ошибка загрузки клиентов: " + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        // ============================================
+        // ЗАПРОС К БД
+        // ============================================
+        DataTable ExecuteQuery(string query)
+        {
+            DataTable dt = new DataTable();
+            using (var conn = new NpgsqlConnection(connString))
+            {
+                conn.Open();
+                using (var cmd = new NpgsqlCommand(query, conn))
+                using (var adapter = new NpgsqlDataAdapter(cmd))
+                {
+                    adapter.Fill(dt);
+                }
+            }
+            return dt;
+        }
+
+        // ============================================
+        // ФИЛЬТРАЦИЯ
+        // ============================================
+        private void BtnFilter_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                string selected = comboBoxCustomers.SelectedItem?.ToString();
+
+                if (string.IsNullOrEmpty(selected) || selected == "Все")
+                {
+                    LoadData();
+                }
+                else
+                {
+                    string query = $@"
+                        SELECT 
+                            c.name AS Заказчик,
+                            c.address AS Город,
+                            c.phone AS Телефон,
+                            o.order_date AS Дата,
+                            o.total_sum AS Сумма
+                        FROM orders o
+                        JOIN counterparties c ON o.customer_id = c.id
+                        WHERE c.name = '{selected}'
+                        ORDER BY o.order_date DESC";
+
+                    currentTable = ExecuteQuery(query);
+                    dataGridView.DataSource = currentTable;
+                    UpdateStats();
+                    FormatGrid();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Ошибка фильтрации: " + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        // ============================================
+        // ПОКАЗАТЬ ВСЕ
+        // ============================================
+        private void BtnShowAll_Click(object sender, EventArgs e)
+        {
+            LoadData();
+            comboBoxCustomers.SelectedIndex = 0;
+        }
+
+        // ============================================
+        // ПОИСК
+        // ============================================
+        private void BtnSearch_Click(object sender, EventArgs e)
+        {
+            string searchText = textBoxSearch.Text.Trim();
+
+            foreach (DataGridViewRow row in dataGridView.Rows)
+            {
+                foreach (DataGridViewCell cell in row.Cells)
+                {
+                    cell.Style.BackColor = Color.White;
+                    cell.Style.ForeColor = Color.Black;
+                }
+            }
+
+            if (string.IsNullOrEmpty(searchText))
+            {
+                MessageBox.Show("Введите текст для поиска.", "Информация", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            bool found = false;
+            foreach (DataGridViewRow row in dataGridView.Rows)
+            {
+                foreach (DataGridViewCell cell in row.Cells)
+                {
+                    if (cell.Value != null && cell.Value.ToString().ToLower().Contains(searchText.ToLower()))
+                    {
+                        cell.Style.BackColor = Color.Yellow;
+                        cell.Style.ForeColor = Color.Black;
+                        found = true;
+                    }
+                }
+            }
+
+            if (!found)
+            {
+                MessageBox.Show($"Совпадений для '{searchText}' не найдено.", "Результат", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+
+        // ============================================
+        // СОРТИРОВКА
+        // ============================================
+        private void ComboBoxSort_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            ApplySort();
+        }
+
+        private void RadioAsc_CheckedChanged(object sender, EventArgs e)
+        {
+            if (radioAsc.Checked) ApplySort();
+        }
+
+        private void RadioDesc_CheckedChanged(object sender, EventArgs e)
+        {
+            if (radioDesc.Checked) ApplySort();
+        }
+
+        void ApplySort()
+        {
+            try
+            {
+                if (comboBoxSort.SelectedItem == null) return;
+
+                string field = comboBoxSort.SelectedItem.ToString();
+                string direction = radioAsc.Checked ? "ASC" : "DESC";
+
+                DataTable sorted = currentTable.Clone();
+                DataRow[] rows = currentTable.Select("", field + " " + direction);
+                foreach (DataRow row in rows)
+                {
+                    sorted.ImportRow(row);
+                }
+
+                currentTable = sorted;
+                dataGridView.DataSource = currentTable;
+                UpdateStats();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Ошибка сортировки: " + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        // ============================================
+        // СТАТИСТИКА
+        // ============================================
+        void UpdateStats()
+        {
+            int count = dataGridView.Rows.Count;
+            decimal sum = 0;
+
+            foreach (DataGridViewRow row in dataGridView.Rows)
+            {
+                if (row.Cells["Сумма"].Value != null)
+                {
+                    sum += Convert.ToDecimal(row.Cells["Сумма"].Value);
+                }
+            }
+
+            labelOrders.Text = $"Всего заказов: {count}";
+            labelSum.Text = $"Общая сумма: {sum:F2}";
+        }
+
+        // ============================================
+        // ФОРМАТИРОВАНИЕ ТАБЛИЦЫ
+        // ============================================
+        void FormatGrid()
+        {
+            if (dataGridView.Columns.Count == 0) return;
+            try
+            {
+                dataGridView.Columns["Дата"].DefaultCellStyle.Format = "dd.MM.yyyy";
+                dataGridView.Columns["Сумма"].DefaultCellStyle.Format = "F2";
+                dataGridView.Columns["Сумма"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+                dataGridView.AutoResizeColumns(DataGridViewAutoSizeColumnsMode.AllCells);
+            }
+            catch { }
+        }
+    }
+}

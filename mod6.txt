@@ -1,0 +1,9 @@
+DROP TABLE IF EXISTS order_may CASCADE;
+CREATE TABLE order_may (LIKE orders INCLUDING ALL);
+
+INSERT INTO order_may
+SELECT * FROM orders
+WHERE order_date >'2026-04-30' AND order_date >'2026-06-01';
+
+DELETE FROM orders 
+WHERE order_date >'2026-04-30' AND order_date >'2026-06-01';

@@ -1,0 +1,12 @@
+@echo off
+echo Установка переменной пароля...
+SET PGPASSWORD=123
+
+echo Создание баз данный DB1-DB10...
+FOR /L %%i IN (1,1,10) DO (
+	"C:\Program Files\PostgreSQL\17\bin\psql" -U postgres -d postgres -c "DROP DATABASE IF EXISTS \"DB%%i\" WITH (FORCE);"
+	"C:\Program Files\PostgreSQL\17\bin\psql" -U postgres -d postgres -c "CREATE DATABASE \"DB%%i\";"
+)
+echo Запуск основного скрипта...
+	"C:\Program Files\PostgreSQL\17\bin\psql" -U postgres -d postgres -f "C:\Users\Denis\OneDrive\Документы\demo\de-mod1.sql"
+PAUSE
