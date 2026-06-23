@@ -1,0 +1,749 @@
+@echo off
+echo Установка переменной пароля...
+SET PGPASSWORD=123
+
+echo Созданий баз данных DB1-BD10...
+FOR /L %%i IN (1,1,10) DO (
+	"C:\Program Files\PostgreSQL\17\bin\psql" -U postgres -d postgres -c "DROP DATABASE IF EXISTS \"DB%%i\" WITH (FORCE);"
+	"C:\Program Files\PostgreSQL\17\bin\psql" -U postgres -d postgres -c "CREATE DATABASE \"DB%%i\";"
+)
+
+echo Запуск основного SQL скрипта...
+"C:\Program Files\PostgreSQL\17\bin\psql" -U postgres -d postgres -f "C:\Users\Denis\OneDrive\demo\de-mod1.sql"
+PAUSE
+
+-- Создание пользователя sa
+DO $$
+BEGIN
+	IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='sa') THEN
+		CREATE ROLE sa WITH LOGIN PASSWORD 'De_01' SUPERUSER;
+	END IF;
+END $$;
+
+--Создание базы DB и атблицы Users
+DROP DATABASE IF EXISTS "DB" WITH (FORCE);
+CREATE DATABASE "DB";
+
+--Подключение к новой базе данных
+\c DB
+
+DROP TABLE IF EXISTS Users CASCADE;
+CREATE TABLE Users (
+	name varchar(50) PRIMARY KEY,
+	passwd varchar(50) 
+);
+
+--Основной цикл
+DO $$
+DECLARE
+	i integer;
+	p char(5);
+	user_name text;
+	db_name text;
+BEGIN
+	FOR i IN 1..10 LOOP
+		--Формируем имена
+		user_name := 'user' || i;
+		db_name := 'DB' || i;
+
+		--Генерируем пароль
+		p:= left(md5(random()::TEXT), 5);
+
+		--Удаляем старого пользователя, если есть
+		EXECUTE format('DROP ROLE IF EXISTS %I', user_name);
+
+		--Созадём нового пользователя
+		EXECUTE format('CREATE ROLE %I WITH LOGIN PASSWORD ''%s''', user_name, p);
+
+		--Записываем в таблицу Users
+		INSERT INTO Users (name, passwd) VALUES (user_name, p);
+
+		--Настройка прав доступа
+		EXECUTE format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', db_name);
+		EXECUTE format('GRANT ALL PRIVILEGES ON DATABASE %I TO %I', db_name, user_name);
+		EXECUTE format('GRANT CREATE ON DATABASE %I TO %I', db_name, user_name);
+	END LOOP;
+END$$;
+
+--Вывод результата
+SELECT * FROM Users ORDER BY name;
+
+
+
+
+--Модуль 2 - шифрование паролей
+--Вручную подключаемся к бд
+--Включаем расширение pgcrypto
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+--Добавляем столбец для зашифрованных паролей
+ALTER TABLE Users ADD COLUMN IF NOT EXISTS encrypted_passwd bytea;
+
+--Шифруем все пароли
+UPDATE Users 
+SET encrypted_passwd = pgp_sym_encrypt(passwd, 'secret_key');
+
+SELECT * FROM Users;
+
+--Создаём представление для просмотра расшифрованных паролей
+CREATE OR REPLACE VIEW decrypted_view AS
+SELECT
+	name,
+	pgp_sym_decrypt(encrypted_passwd, 'secret_key') AS decrypted_password
+FROM Users;
+
+SELECT * FROM decrypted_view;
+
+
+
+--"C:\Program Files\PostgreSQL\17\bin\pg_dump.exe" -U postgres -d DB -f backup.sql
+
+
+--Таблица контрагентов
+CREATE TABLE counterparties (
+	id VARCHAR(9) PRIMARY KEY,
+	name text NOT NULL,
+	inn VARCHAR(12) UNIQUE,
+	address TEXT NOT NULL,
+	phone VARCHAR(20),
+	is_supplier BOOLEAN DEFAULT FALSE,
+	is_buyer BOOLEAN DEFAULT FALSE
+);
+--Таблица продукции
+CREATE TABLE products (
+	id SERIAL PRIMARY KEY,
+	code VARCHAR(20) NOT NULL UNIQUE,
+	name TEXT NOT NULL,
+	unit VARCHAR(10),
+	price NUMERIC (10,2) NOT NULL CHECK (price > 0)
+);
+
+--Таблица материалы
+CREATE TABLE materials (
+	id SERIAL PRIMARY KEY,
+	code VARCHAR(20) NOT NULL UNIQUE,
+	name TEXT NOT NULL,
+	unit VARCHAR(10),
+	price NUMERIC (10,2) NOT NULL CHECK (price > 0)
+);
+
+--Таблица спецификация
+CREATE TABLE specifications (
+	id SERIAL PRIMARY KEY,
+	product_id INTEGER REFERENCES products(id),
+	name TEXT
+);
+
+--Таблица позиции спецификаций 
+CREATE TABLE specification_items (
+	id SERIAL PRIMARY KEY,
+	specifictaion_id INTEGER REFERENCES specifications(id) NOT NULL,
+	material_id INTEGER REFERENCES materials(id) NOT NULL,
+	quantity NUMERIC (10,3) CHECK (quantity > 0)
+);
+
+-- Таблица заказы
+CREATE TABLE orders (
+	id SERIAL PRIMARY KEY,
+	order_number VARCHAR(20) NOT NULL UNIQUE,
+	order_date DATE,
+	customer_id VARCHAR(9) REFERENCES counterparties(id),
+	total_sum NUMERIC (12,2),
+	status VARCHAR(20) DEFAULT 'Создан' 
+		CHECK (status IN ('Создан', 'В работе', 'Выполнен'))
+);
+
+-- Таблица позиции заказов
+CREATE TABLE order_items (
+	id SERIAL PRIMARY KEY,
+	order_id INTEGER REFERENCES orders(id),
+	product_id INTEGER REFERENCES products(id),
+	quantity NUMERIC(10,2) CHECK (quantity > 0),
+	price NUMERIC(10,2) CHECK (price > 0)
+);
+
+INSERT INTO counterparties (id, name, inn, address, phone, is_supplier, is_buyer) VALUES
+('000000001', 'ООО \"Поставка\"', '123456789', 'г. Железноводск, ул. Мира, 123', '+79884581555', TRUE, FALSE),
+('000000002', 'ООО \"Кинотеатр Квант\"', '26320045123', 'г. Железноводсу', '+79884581555', TRUE, FALSE),
+('000000003', 'ООО \"Ассоль\"', '2629011278', 'г. Калуга, ул. Пушкина, 94', '+79184572398', FALSE, TRUE);
+
+
+INSERT INTO products (code, name, unit, price) VALUES
+('НФ-00000006', 'Сметана классическая 15% 540г.', 'шт', 89.00),
+('ПР-00000001', 'Кефир 2,5% 900г.', 'шт', 80.00),
+('ПР-00000002', 'Молоко 2,5% 900г.', 'шт', 70.00);
+
+INSERT INTO materials (code, name, unit, price) VALUES
+('НФ-00000004', 'Молоко нормализованное', 'кг', 34.00),
+('НФ-00000005', 'Закваска сметанная', 'кг', 45.00),
+('НФ-00000003', 'Дрожжи', 'кг', 150.00);
+
+INSERT INTO specifications(product_id, name) VALUES
+(1, 'Основная Сметана 15%'),
+(2, 'Основной кефир 2,5%'),
+(3, 'Основное молоко 2,5%');
+
+INSERT INTO specification_items(specifictaion_id, material_id, quantity) VALUES
+(1, 1, 0.9),
+(1, 2, 0.07),
+(2, 3, 0.6);
+
+INSERT INTO orders (order_number, order_date, customer_id, total_sum, status) VALUES
+('Заказ покупателя №1', '2026-05-05', '000000001', 2500, 'Создан'),
+('Заказ покупателя №2', '2026-06-06', '000000002', 1900, 'В работе'),
+('Заказ покупателя №3', '2026-05-20', '000000003', 4600, 'Выполнен');
+
+INSERT INTO order_items (order_id, product_id, quantity, price) VALUES
+(1, 1, 6, 80.00),
+(1, 2, 8, 70.00),
+(2, 1, 10, 80.00),
+(3, 2, 6, 70.00);
+
+
+
+CREATE OR REPLACE FUNCTION get_order_stats(
+	date_from DATE,
+	date_to DATE
+)
+RETURNS TABLE (
+	customer_name TEXT,
+	total_orders BIGINT,
+	total_products NUMERIC(10,2),
+	total_sum NUMERIC(12,2)
+)
+AS $$
+BEGIN
+	RETURN QUERY
+	SELECT
+		c.name AS customer_name,
+		COUNT(DISTINCT o.id) AS total_orders,
+		COALESCE(SUM(oi.quantity), 0) AS total_products,
+		COALESCE(SUM(o.total_sum),0) AS total_sum
+	FROM counterparties c
+	LEFT JOIN orders o ON o.customer_id = c.id
+		AND o.order_date BETWEEN date_from AND date_to
+	LEFT JOIN order_items oi ON oi.order_id = o.id
+	GROUP BY c.id, c.name
+	ORDER BY total_sum DESC;
+END;
+$$ LANGUAGE plpgsql;
+	
+
+
+CREATE OR REPLACE FUNCTION calculate_order_total()
+RETURNS TRIGGER
+AS $$
+BEGIN
+	UPDATE orders 
+	SET total_sum = (
+		SELECT COALESCE(SUM(quantity*price),0)
+		FROM order_items
+		WHERE order_id = COALESCE(NEW.order_id, OLD.order_id)
+	)
+	WHERE id = COALESCE(NEW.order_id, OLD.order_id);
+
+	RETURN COALESCE(NEW,OLD);
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER calculate_order_total_trigger
+AFTER INSERT OR UPDATE OR DELETE ON order_items
+FOR EACH ROW
+EXECUTE FUNCTION calculate_order_total();
+
+INSERT INTO orders (order_number, order_date, customer_id, total_sum, status) 
+VALUES ('Заказ № 999', CURRENT_DATE, '000000001', 0, 'Создан');
+
+INSERT INTO order_items (order_id, product_id, quantity, price) VALUES
+(currval('orders_id_seq'), 1, 5, 89.00),
+(currval('orders_id_seq'), 2, 3, 80.00);
+
+SELECT * FROM orders WHERE id = currval('orders_id_seq');
+
+
+
+DROP TABLE IF EXISTS order_may CASCADE;
+CREATE TABLE order_may (LIKE orders INCLUDING ALL);
+
+INSERT INTO order_may
+SELECT * FROM orders
+WHERE order_date >'2026-04-30' AND order_date >'2026-06-01';
+
+DELETE FROM orders 
+WHERE order_date >'2026-04-30' AND order_date >'2026-06-01';
+
+
+
+
+
+
+using System;
+using System.Data;
+using System.Drawing;
+using System.Windows.Forms;
+using Npgsql;
+
+namespace ООО_Полесье_Заказы
+{
+    static class Program
+    {
+        [STAThread]
+        static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new MainForm());
+        }
+    }
+
+    public class MainForm : Form
+    {
+        // ============================================
+        // ЭЛЕМЕНТЫ УПРАВЛЕНИЯ
+        // ============================================
+        private ComboBox comboBoxCustomers;
+        private Button btnFilter;
+        private Button btnShowAll;
+        private ComboBox comboBoxSort;
+        private RadioButton radioAsc;
+        private RadioButton radioDesc;
+        private TextBox textBoxSearch;
+        private Button btnSearch;
+        private DataGridView dataGridView;
+        private Label labelOrders;
+        private Label labelSum;
+
+        // ============================================
+        // ПОДКЛЮЧЕНИЕ К БД (поменяйте пароль!)
+        // ============================================
+        string connString = "Host=localhost;Port=5432;Username=postgres;Password=123;Database=DB";
+        DataTable currentTable = new DataTable();
+
+        // ============================================
+        // КОНСТРУКТОР
+        // ============================================
+        public MainForm()
+        {
+            InitializeComponents();
+            LoadData();
+            LoadCustomers();
+        }
+
+        // ============================================
+        // СОЗДАНИЕ ИНТЕРФЕЙСА
+        // ============================================
+        private void InitializeComponents()
+        {
+            this.Text = "ООО Полесье - Заказы";
+            this.MinimumSize = new Size(850, 500);
+            this.StartPosition = FormStartPosition.CenterScreen;
+            this.Size = new Size(900, 550);
+
+            // --- Создание элементов ---
+            comboBoxCustomers = new ComboBox { Location = new Point(12, 12), Size = new Size(150, 28), DropDownStyle = ComboBoxStyle.DropDownList };
+
+            btnFilter = new Button { Text = "Фильтровать", Location = new Point(170, 12), Size = new Size(90, 28) };
+            btnFilter.Click += BtnFilter_Click;
+
+            btnShowAll = new Button { Text = "Показать все", Location = new Point(270, 12), Size = new Size(100, 28) };
+            btnShowAll.Click += BtnShowAll_Click;
+
+            comboBoxSort = new ComboBox { Location = new Point(400, 12), Size = new Size(120, 28), DropDownStyle = ComboBoxStyle.DropDownList };
+            comboBoxSort.Items.AddRange(new object[] { "Заказчик", "Город", "Дата", "Сумма" });
+            comboBoxSort.SelectedIndex = 2;
+            comboBoxSort.SelectedIndexChanged += ComboBoxSort_SelectedIndexChanged;
+
+            radioAsc = new RadioButton { Text = "▲", Location = new Point(530, 12), Size = new Size(30, 28), Checked = true };
+            radioAsc.CheckedChanged += RadioAsc_CheckedChanged;
+
+            radioDesc = new RadioButton { Text = "▼", Location = new Point(560, 12), Size = new Size(30, 28) };
+            radioDesc.CheckedChanged += RadioDesc_CheckedChanged;
+
+            textBoxSearch = new TextBox { Location = new Point(620, 12), Size = new Size(140, 27) };
+
+            btnSearch = new Button { Text = "Найти", Location = new Point(770, 12), Size = new Size(70, 28) };
+            btnSearch.Click += BtnSearch_Click;
+
+            dataGridView = new DataGridView
+            {
+                Location = new Point(12, 50),
+                Size = new Size(830, 350),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                ReadOnly = true,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect
+            };
+
+            labelOrders = new Label { Text = "Всего заказов: 0", Location = new Point(12, 420), Size = new Size(150, 25) };
+            labelSum = new Label { Text = "Общая сумма: 0,00", Location = new Point(180, 420), Size = new Size(200, 25) };
+
+            // --- Добавляем на форму ---
+            this.Controls.Add(comboBoxCustomers);
+            this.Controls.Add(btnFilter);
+            this.Controls.Add(btnShowAll);
+            this.Controls.Add(comboBoxSort);
+            this.Controls.Add(radioAsc);
+            this.Controls.Add(radioDesc);
+            this.Controls.Add(textBoxSearch);
+            this.Controls.Add(btnSearch);
+            this.Controls.Add(dataGridView);
+            this.Controls.Add(labelOrders);
+            this.Controls.Add(labelSum);
+        }
+
+        // ============================================
+        // ЗАГРУЗКА ДАННЫХ
+        // ============================================
+        void LoadData()
+        {
+            try
+            {
+                string query = @"
+                    SELECT 
+                        c.name AS Заказчик,
+                        c.address AS Город,
+                        c.phone AS Телефон,
+                        o.order_date AS Дата,
+                        o.total_sum AS Сумма
+                    FROM orders o
+                    JOIN counterparties c ON o.customer_id = c.id
+                    ORDER BY o.order_date DESC";
+
+                currentTable = ExecuteQuery(query);
+                dataGridView.DataSource = currentTable;
+                UpdateStats();
+                FormatGrid();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Ошибка загрузки: " + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        // ============================================
+        // ЗАГРУЗКА КЛИЕНТОВ
+        // ============================================
+        void LoadCustomers()
+        {
+            try
+            {
+                string query = "SELECT name FROM counterparties WHERE is_buyer = true ORDER BY name";
+                var dt = ExecuteQuery(query);
+
+                comboBoxCustomers.Items.Clear();
+                comboBoxCustomers.Items.Add("Все");
+                foreach (DataRow row in dt.Rows)
+                {
+                    comboBoxCustomers.Items.Add(row["name"].ToString());
+                }
+                comboBoxCustomers.SelectedIndex = 0;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Ошибка загрузки клиентов: " + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        // ============================================
+        // ЗАПРОС К БД
+        // ============================================
+        DataTable ExecuteQuery(string query)
+        {
+            DataTable dt = new DataTable();
+            using (var conn = new NpgsqlConnection(connString))
+            {
+                conn.Open();
+                using (var cmd = new NpgsqlCommand(query, conn))
+                using (var adapter = new NpgsqlDataAdapter(cmd))
+                {
+                    adapter.Fill(dt);
+                }
+            }
+            return dt;
+        }
+
+        // ============================================
+        // ФИЛЬТРАЦИЯ
+        // ============================================
+        private void BtnFilter_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                string selected = comboBoxCustomers.SelectedItem?.ToString();
+
+                if (string.IsNullOrEmpty(selected) || selected == "Все")
+                {
+                    LoadData();
+                }
+                else
+                {
+                    string query = $@"
+                        SELECT 
+                            c.name AS Заказчик,
+                            c.address AS Город,
+                            c.phone AS Телефон,
+                            o.order_date AS Дата,
+                            o.total_sum AS Сумма
+                        FROM orders o
+                        JOIN counterparties c ON o.customer_id = c.id
+                        WHERE c.name = '{selected}'
+                        ORDER BY o.order_date DESC";
+
+                    currentTable = ExecuteQuery(query);
+                    dataGridView.DataSource = currentTable;
+                    UpdateStats();
+                    FormatGrid();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Ошибка фильтрации: " + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        // ============================================
+        // ПОКАЗАТЬ ВСЕ
+        // ============================================
+        private void BtnShowAll_Click(object sender, EventArgs e)
+        {
+            LoadData();
+            comboBoxCustomers.SelectedIndex = 0;
+        }
+
+        // ============================================
+        // ПОИСК
+        // ============================================
+        private void BtnSearch_Click(object sender, EventArgs e)
+        {
+            string searchText = textBoxSearch.Text.Trim();
+
+            foreach (DataGridViewRow row in dataGridView.Rows)
+            {
+                foreach (DataGridViewCell cell in row.Cells)
+                {
+                    cell.Style.BackColor = Color.White;
+                    cell.Style.ForeColor = Color.Black;
+                }
+            }
+
+            if (string.IsNullOrEmpty(searchText))
+            {
+                MessageBox.Show("Введите текст для поиска.", "Информация", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            bool found = false;
+            foreach (DataGridViewRow row in dataGridView.Rows)
+            {
+                foreach (DataGridViewCell cell in row.Cells)
+                {
+                    if (cell.Value != null && cell.Value.ToString().ToLower().Contains(searchText.ToLower()))
+                    {
+                        cell.Style.BackColor = Color.Yellow;
+                        cell.Style.ForeColor = Color.Black;
+                        found = true;
+                    }
+                }
+            }
+
+            if (!found)
+            {
+                MessageBox.Show($"Совпадений для '{searchText}' не найдено.", "Результат", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+
+        // ============================================
+        // СОРТИРОВКА
+        // ============================================
+        private void ComboBoxSort_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            ApplySort();
+        }
+
+        private void RadioAsc_CheckedChanged(object sender, EventArgs e)
+        {
+            if (radioAsc.Checked) ApplySort();
+        }
+
+        private void RadioDesc_CheckedChanged(object sender, EventArgs e)
+        {
+            if (radioDesc.Checked) ApplySort();
+        }
+
+        void ApplySort()
+        {
+            try
+            {
+                if (comboBoxSort.SelectedItem == null) return;
+
+                string field = comboBoxSort.SelectedItem.ToString();
+                string direction = radioAsc.Checked ? "ASC" : "DESC";
+
+                DataTable sorted = currentTable.Clone();
+                DataRow[] rows = currentTable.Select("", field + " " + direction);
+                foreach (DataRow row in rows)
+                {
+                    sorted.ImportRow(row);
+                }
+
+                currentTable = sorted;
+                dataGridView.DataSource = currentTable;
+                UpdateStats();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Ошибка сортировки: " + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        // ============================================
+        // СТАТИСТИКА
+        // ============================================
+        void UpdateStats()
+        {
+            int count = dataGridView.Rows.Count;
+            decimal sum = 0;
+
+            foreach (DataGridViewRow row in dataGridView.Rows)
+            {
+                if (row.Cells["Сумма"].Value != null)
+                {
+                    sum += Convert.ToDecimal(row.Cells["Сумма"].Value);
+                }
+            }
+
+            labelOrders.Text = $"Всего заказов: {count}";
+            labelSum.Text = $"Общая сумма: {sum:F2}";
+        }
+
+        // ============================================
+        // ФОРМАТИРОВАНИЕ ТАБЛИЦЫ
+        // ============================================
+        void FormatGrid()
+        {
+            if (dataGridView.Columns.Count == 0) return;
+            try
+            {
+                dataGridView.Columns["Дата"].DefaultCellStyle.Format = "dd.MM.yyyy";
+                dataGridView.Columns["Сумма"].DefaultCellStyle.Format = "F2";
+                dataGridView.Columns["Сумма"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+                dataGridView.AutoResizeColumns(DataGridViewAutoSizeColumnsMode.AllCells);
+            }
+            catch { }
+        }
+    }
+}
+
+
+
+
+
+
+РУКОВОДСТВО ПОЛЬЗОВАТЕЛЯ
+Модуль "Работа с заказами"
+1. Назначение
+Модуль предназначен для просмотра и анализа заказов покупателей. Позволяет просматривать список заказов, фильтровать по заказчику, сортировать, искать данные и видеть статистику.
+2. Главное окно - рисунок 1
+Окно содержит:
+Список заказчиков
+Кнопки "Фильтровать" и "Показать все"
+Поле выбора сортировки и переключатели направления
+Поле поиска и кнопку "Найти"
+Таблицу с заказами
+Блок статистики (всего заказов и общая сумма)
+
+ 
+Рисунок 1
+3. Фильтрация по заказчику – рисунок 2
+Выберите заказчика из списка ¬- нажмите "Фильтровать".
+Результат: в таблице остаются только заказы выбранного клиента.
+Чтобы вернуть все заказы - нажмите "Показать все".
+
+ 
+Рисунок 2
+
+4. Сортировка – рисунок 3
+Выберите поле ("Заказчик", "Город", "Дата", "Сумма") - выберите направление ▲ или ▼.
+Данные автоматически перестраиваются.
+ 
+Рисунок 3
+5. Поиск – рисунок 4
+Введите текст в поле "Поиск" → нажмите "Найти".
+Совпадающие ячейки подсвечиваются желтым. При отсутствии совпадений выводится сообщение.
+ 
+Рисунок 4
+
+
+
+
+
+
+6. Статистика – рисунок 5
+В нижней части окна отображается:
+Всего заказов — количество заказов в текущем списке
+Общая сумма — сумма всех заказов в текущем списке
+ 
+Рисунок 5
+
+
+
+
+
+
+
+
+--Где конфиг:
+--C:\Program Files\PostgreSQL\18\data\postgresql.conf
+--Изменить(не забыть вначале удалить #):
+
+--shared_preload_libraries = 'pg_stat_statements'
+
+--добавить:
+--pg_stat_statements.track = all
+--pg_stat_statements.max = 10000
+
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+DROP TABLE IF EXISTS "PerformanceMetrics";
+CREATE TABLE IF NOT EXISTS "PerformanceMetrics" (
+    id              SERIAL PRIMARY KEY,
+    collected_at    TIMESTAMPTZ DEFAULT NOW(),
+    cpu_usage       NUMERIC(5,2),
+    memory_usage_mb NUMERIC(10,2),
+    db_size_mb      NUMERIC(10,2),
+    active_connections INT,
+    avg_query_time_ms  NUMERIC(10,3)
+);
+DROP PROCEDURE IF EXISTS collect_performance_metrics;
+CREATE OR REPLACE PROCEDURE collect_performance_metrics()
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    INSERT INTO "PerformanceMetrics" (
+        cpu_usage,
+        memory_usage_mb,
+        db_size_mb,
+        active_connections,
+        avg_query_time_ms
+    )
+    SELECT
+        ROUND(
+            (COUNT(*) FILTER (WHERE state = 'active')::NUMERIC
+            / NULLIF(COUNT(*), 0)) * 100, 2
+        ) AS cpu_usage,
+        (SELECT setting::NUMERIC / 1024
+         FROM pg_settings WHERE name = 'shared_buffers') AS memory_usage_mb,
+        ROUND(pg_database_size(current_database()) / 1024.0 / 1024.0, 2) AS db_size_mb,
+        (SELECT count(*) FROM pg_stat_activity
+         WHERE state IS NOT NULL) AS active_connections,
+        (SELECT ROUND(AVG(mean_exec_time)::NUMERIC, 3)
+         FROM pg_stat_statements) AS avg_query_time_ms
+    FROM pg_stat_activity;
+END;
+$$;
+CALL collect_performance_metrics();
+
+
+
+
+
